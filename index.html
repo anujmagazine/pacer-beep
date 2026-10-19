@@ -227,10 +227,12 @@ body.active .setup { display: none; }
   function ensureAudio() {
     if (ctx) return;
     ctx = new (window.AudioContext || window.webkitAudioContext)();
+    // Master gain pushes the level up; the compressor acts as a limiter so it never distorts.
+    const master = ctx.createGain(); master.gain.value = 2.4;
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -6; comp.ratio.value = 4;
-    comp.connect(ctx.destination);
-    ctx._out = comp;
+    comp.threshold.value = -3; comp.knee.value = 0; comp.ratio.value = 12; comp.attack.value = 0.003; comp.release.value = 0.15;
+    master.connect(comp); comp.connect(ctx.destination);
+    ctx._out = master;
     // An inaudible continuous tone keeps the audio session alive so Android doesn't suspend us.
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.frequency.value = 30; g.gain.value = 0.0005; o.connect(g).connect(ctx.destination); o.start();
@@ -251,20 +253,23 @@ body.active .setup { display: none; }
   }
   // Bell-like chime: a sine fundamental with two quiet overtones and a fast-attack, long exponential decay.
   // Smooth like a bell but still carries over footsteps and road noise.
-  function bell(t, freq, dur, vol = 0.9) {
-    [[1, 1], [2, 0.3], [3, 0.1]].forEach(([mult, amp]) => {
+  function bell(t, freq, dur, vol = 1) {
+    // Strong overtones and a short hold before the decay make the chime loud and clear, not just smooth.
+    [[1, 1, "triangle"], [2, 0.6, "sine"], [3, 0.4, "sine"], [4, 0.2, "sine"]].forEach(([mult, amp, type]) => {
       const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = "sine"; o.frequency.value = freq * mult;
+      o.type = type; o.frequency.value = freq * mult;
+      const hold = Math.min(0.25, dur * 0.3);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(vol * amp, t + 0.012);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur / mult);
+      g.gain.linearRampToValueAtTime(vol * amp, t + 0.01);
+      g.gain.setValueAtTime(vol * amp, t + 0.01 + hold);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur / Math.sqrt(mult));
       o.connect(g).connect(bus); o.start(t); o.stop(t + dur + 0.05);
     });
   }
   // Rising G5 -> C6 -> E6 means go; a slower falling C6 -> E5 pair means ease off.
   const runBeep  = t => { bell(t, 784, 1.0); bell(t + 0.17, 1047, 1.0); bell(t + 0.34, 1319, 1.3); };
   const walkBeep = t => { bell(t, 1047, 1.1); bell(t + 0.3, 659, 1.6); };
-  const tick     = t => { bell(t, 1319, 0.18, 0.35); };
+  const tick     = t => { bell(t, 1319, 0.2, 0.5); };
 
   // Silent looping <audio> gives Chrome a media session, which helps keep the tab alive with the screen off.
   function silentWavUrl() {
