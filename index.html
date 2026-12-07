@@ -109,6 +109,16 @@ button:focus-visible { outline: 3px solid var(--ready); outline-offset: 2px; }
 .opts input { width: 18px; height: 18px; accent-color: var(--run); }
 .note { font-size: 12px; color: var(--muted); }
 
+/* Battery saver: near-black screen while running. On OLED phones, dark pixels use far less power. */
+body.saver { --bg: #000; --surface: #000; --fg: #c9d3cc; --muted: #7a877f; --line: #1c211e; }
+body.saver .panel { background: #000; border-color: var(--line); }
+body.saver.run .panel { color: #3ddc84; }
+body.saver.walk .panel { color: #6ea8ff; }
+body.saver.ready .panel { color: #ffb347; }
+body.saver .panel .sub { color: var(--muted); opacity: 1; }
+body.saver .bar { opacity: .7; }
+body.saver .btn.go, body.saver .btn.go.paused { background: #151a17; color: var(--fg); }
+
 /* While running, hide setup so the phase panel owns the screen. */
 body.active .setup { display: none; }
 @media (prefers-reduced-motion: reduce) { .panel { transition: none; } }
@@ -162,6 +172,7 @@ body.active .setup { display: none; }
   <div class="setup opts">
     <label><input type="checkbox" id="ticks"> 3-2-1 ticks before each switch</label>
     <label><input type="checkbox" id="vibe" checked> Vibrate</label>
+    <label><input type="checkbox" id="saver" checked> Battery saver: dark screen while running</label>
   </div>
   <div class="setup note">Rising chime (three notes up) = run. Falling chime (two notes down) = walk. Keep the screen on for the most reliable timing.</div>
 </div>
@@ -186,6 +197,7 @@ body.active .setup { display: none; }
   let runSec = store.get("run", 30), walkSec = store.get("walk", 30);
   $("ticks").checked = store.get("ticks", false);
   $("vibe").checked = store.get("vibe", true);
+  $("saver").checked = store.get("saver", true);
 
   // ---- state ----
   let ctx = null, bus = null, keepAlive = null, silentEl = null, wakeLock = null;
@@ -193,7 +205,7 @@ body.active .setup { display: none; }
   let startAt = 0;             // ctx time at which elapsed = 0
   let pausedElapsed = 0;
   let scheduledUntil = -Infinity;
-  let schedTimer = null, raf = null, lastPhaseKey = "";
+  let schedTimer = null, drawTimer = null, lastPhaseKey = "", barKey = "";
 
   const fmt = s => { s = Math.max(0, Math.floor(s)); const m = Math.floor(s / 60); return m + ":" + String(s % 60).padStart(2, "0"); };
   const fmtCount = s => s >= 60 ? fmt(Math.ceil(s)) : String(Math.ceil(s));
@@ -221,6 +233,7 @@ body.active .setup { display: none; }
   $("walkMinus").onclick= () => { walkSec = Math.max(5,   walkSec - step(walkSec - 1)); save(); renderSetup(); renderIdle(); };
   $("ticks").onchange = e => { store.set("ticks", e.target.checked); };
   $("vibe").onchange = e => { store.set("vibe", e.target.checked); };
+  $("saver").onchange = e => { store.set("saver", e.target.checked); };
   function save() { store.set("run", runSec); store.set("walk", walkSec); }
 
   // ---- audio ----
@@ -306,7 +319,7 @@ body.active .setup { display: none; }
   }
   function unlockScreen() { try { wakeLock && wakeLock.release(); } catch {} wakeLock = null; }
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && status === "running") { lockScreen(); if (ctx.state !== "running") ctx.resume(); schedule(); }
+    if (document.visibilityState === "visible" && status === "running") { lockScreen(); if (ctx.state !== "running") ctx.resume(); schedule(); barKey = ""; loop(); }
   });
 
   // ---- scheduling (everything is measured on the audio clock) ----
@@ -351,9 +364,9 @@ body.active .setup { display: none; }
   }
   function stop() {
     if (ctx) newBus();
-    status = "idle"; clearInterval(schedTimer); cancelAnimationFrame(raf);
+    status = "idle"; clearInterval(schedTimer); clearTimeout(drawTimer);
     stopSilent(); unlockScreen();
-    document.body.className = ""; lastPhaseKey = "";
+    document.body.className = ""; lastPhaseKey = ""; barKey = "";
     setButtons(); renderIdle();
   }
 
@@ -370,16 +383,27 @@ body.active .setup { display: none; }
   function renderIdle() {
     $("phase").textContent = "Ready"; $("count").textContent = fmt(runSec);
     $("sub").textContent = "Run " + fmt(runSec) + ", walk " + fmt(walkSec) + ", repeat. Tap Start.";
-    $("bar").style.width = "0"; $("rep").textContent = "0"; $("total").textContent = "0:00"; $("runTotal").textContent = "0:00";
+    setBar(0, 0); $("rep").textContent = "0"; $("total").textContent = "0:00"; $("runTotal").textContent = "0:00";
     $("wakeNote").textContent = "Run / walk interval timer";
+  }
+  // Only touch the DOM when a value changed, so the phone can idle between updates.
+  const put = (id, v) => { const el = $(id); v = String(v); if (el.textContent !== v) el.textContent = v; };
+  function setBody(phase) {
+    const cls = "active " + phase + ($("saver").checked ? " saver" : "");
+    if (document.body.className !== cls) document.body.className = cls;
+  }
+  // The progress bar is animated by the browser: set it once per phase and let CSS slide it.
+  function setBar(frac, remaining) {
+    const bar = $("bar");
+    bar.style.transition = "none"; bar.style.width = (frac * 100) + "%";
+    if (remaining > 0) { void bar.offsetWidth; bar.style.transition = "width " + remaining + "s linear"; bar.style.width = "100%"; }
   }
   function draw() {
     const e = (status === "paused" ? pausedElapsed : ctx.currentTime - startAt);
-    const body = document.body;
     if (e < 0) {
-      body.className = "active ready";
-      $("phase").textContent = "Ready"; $("count").textContent = Math.ceil(-e);
-      $("sub").textContent = "Run starts on the beep"; $("bar").style.width = "0";
+      setBody("ready");
+      put("phase", "Ready"); put("count", Math.ceil(-e)); put("sub", "Run starts on the beep");
+      if (barKey !== "ready") { barKey = "ready"; setBar(0, 0); }
       return;
     }
     const c = cycle(), k = Math.floor(e / c), into = e - k * c;
@@ -392,16 +416,24 @@ body.active .setup { display: none; }
       }
       lastPhaseKey = key;
     }
-    body.className = "active " + (isRun ? "run" : "walk");
-    $("phase").textContent = status === "paused" ? "Paused" : (isRun ? "Run" : "Walk");
-    $("count").textContent = fmtCount(left);
-    $("sub").textContent = isRun ? "Next: walk " + fmt(walkSec) : "Next: run " + fmt(runSec);
-    $("bar").style.width = ((len - left) / len * 100) + "%";
-    $("rep").textContent = k + 1;
-    $("total").textContent = fmt(e);
-    $("runTotal").textContent = fmt(k * runSec + Math.min(into, runSec));
+    setBody(isRun ? "run" : "walk");
+    put("phase", status === "paused" ? "Paused" : (isRun ? "Run" : "Walk"));
+    put("count", fmtCount(left));
+    put("sub", isRun ? "Next: walk " + fmt(walkSec) : "Next: run " + fmt(runSec));
+    const bk = key + status;
+    if (bk !== barKey) { barKey = bk; setBar((len - left) / len, status === "running" ? left : 0); }
+    put("rep", k + 1);
+    put("total", fmt(e));
+    put("runTotal", fmt(k * runSec + Math.min(into, runSec)));
   }
-  function loop() { cancelAnimationFrame(raf); if (status !== "running") return; draw(); raf = requestAnimationFrame(loop); }
+  // Redraw once per second, just after the clock ticks over a whole second (the display only changes that often).
+  function loop() {
+    clearTimeout(drawTimer);
+    if (status !== "running") return;
+    draw();
+    const e = ctx.currentTime - startAt;
+    drawTimer = setTimeout(loop, Math.max(30, (Math.floor(e) + 1 - e) * 1000 + 25));
+  }
 
   renderSetup(); renderIdle(); setButtons();
 })();
