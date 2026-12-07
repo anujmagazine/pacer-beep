@@ -109,6 +109,20 @@ button:focus-visible { outline: 3px solid var(--ready); outline-offset: 2px; }
 .opts input { width: 18px; height: 18px; accent-color: var(--run); }
 .note { font-size: 12px; color: var(--muted); }
 
+/* Start screen can scroll to fit the checklist; the running screen never needs to. */
+.app { overflow-y: auto; }
+.app > * { flex-shrink: 0; }
+.app > .panel { flex-shrink: 1; }
+.guide { background: var(--surface); border: 1.5px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.guide summary { font: 800 20px var(--display); letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+.guide ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.guide li label { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; line-height: 1.35; cursor: pointer; }
+.guide li input { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--run); }
+.guide li input:checked + span { color: var(--muted); text-decoration: line-through; }
+.guide h3 { margin: 14px 0 6px; font: 800 15px var(--display); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.guide p { margin: 0; font-size: 14px; line-height: 1.4; color: var(--muted); }
+.guide .chip { margin-top: 12px; }
+
 /* Battery saver: near-black screen while running. On OLED phones, dark pixels use far less power. */
 body.saver { --bg: #000; --surface: #000; --fg: #c9d3cc; --muted: #7a877f; --line: #1c211e; }
 body.saver .panel { background: #000; border-color: var(--line); }
@@ -175,6 +189,24 @@ body.active .setup { display: none; }
     <label><input type="checkbox" id="saver" checked> Battery saver: dark screen while running</label>
   </div>
   <div class="setup note">Rising chime (three notes up) = run. Falling chime (two notes down) = walk. Keep the screen on for the most reliable timing.</div>
+
+  <details class="setup guide" open>
+    <summary>Before your run</summary>
+    <ul id="checklist">
+      <li><label><input type="checkbox" data-k="update"><span>Update the app: open it once with internet, close it fully, then open it again.</span></label></li>
+      <li><label><input type="checkbox" data-k="charge"><span>Phone fully charged. Carry a power bank for a run of 6+ hours.</span></label></li>
+      <li><label><input type="checkbox" data-k="dark"><span>Turn on your phone's dark mode.</span></label></li>
+      <li><label><input type="checkbox" data-k="bright"><span>Turn the screen brightness down as low as you can still read outdoors.</span></label></li>
+      <li><label><input type="checkbox" data-k="airplane"><span>Switch on airplane mode. The app works offline.</span></label></li>
+      <li><label><input type="checkbox" data-k="volume"><span>Turn the media volume up. Chimes use media volume, not ringer volume.</span></label></li>
+      <li><label><input type="checkbox" data-k="saver"><span>Keep "Battery saver: dark screen while running" ticked above.</span></label></li>
+      <li><label><input type="checkbox" data-k="test"><span>Do a 20-minute test run and note how much battery it used.</span></label></li>
+    </ul>
+    <h3>During the run</h3>
+    <p>Tap Start. Leave the app open with the screen on. Don't switch to other apps. Run on the rising chime, walk on the falling chime.</p>
+    <button class="chip" id="clearChk" type="button">Clear ticks</button>
+    <p style="margin-top:10px">Version 5</p>
+  </details>
 </div>
 
 <script>
@@ -234,6 +266,17 @@ body.active .setup { display: none; }
   $("ticks").onchange = e => { store.set("ticks", e.target.checked); };
   $("vibe").onchange = e => { store.set("vibe", e.target.checked); };
   $("saver").onchange = e => { store.set("saver", e.target.checked); };
+
+  // Pre-run checklist: ticks are remembered on this phone.
+  const ticksDone = store.get("checklist", {});
+  document.querySelectorAll("#checklist input").forEach(cb => {
+    cb.checked = !!ticksDone[cb.dataset.k];
+    cb.onchange = () => { ticksDone[cb.dataset.k] = cb.checked; store.set("checklist", ticksDone); };
+  });
+  $("clearChk").onclick = () => {
+    document.querySelectorAll("#checklist input").forEach(cb => { cb.checked = false; delete ticksDone[cb.dataset.k]; });
+    store.set("checklist", ticksDone);
+  };
   function save() { store.set("run", runSec); store.set("walk", walkSec); }
 
   // ---- audio ----
