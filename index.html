@@ -82,7 +82,7 @@ h1 { font-family: var(--display); font-weight: 800; font-size: 26px; letter-spac
 .panel .phase { font: 800 clamp(64px, 22vw, 128px)/0.9 var(--display); letter-spacing: .03em; text-transform: uppercase; }
 .panel .count { font: 600 clamp(56px, 20vw, 112px)/1 var(--display); font-variant-numeric: tabular-nums; }
 .panel .sub { color: var(--muted); font-size: 15px; font-weight: 500; text-align: center; padding: 0 16px; }
-.bar { position: absolute; left: 0; bottom: 0; height: 10px; width: 0; background: currentColor; opacity: .35; }
+.bar { position: absolute; left: 0; bottom: 0; height: 10px; width: 100%; transform: scaleX(0); transform-origin: left; background: currentColor; opacity: .35; }
 body.run .panel { background: var(--run); border-color: var(--run); color: var(--on-phase); }
 body.walk .panel { background: var(--walk); border-color: var(--walk); color: var(--on-phase); }
 body.ready .panel { background: var(--ready); border-color: var(--ready); color: var(--on-phase); }
@@ -165,7 +165,7 @@ body.active .setup { display: none; }
     </div>
   </div>
 
-  <div class="panel" id="panel" aria-live="polite">
+  <div class="panel" id="panel">
     <div class="phase" id="phase">Ready</div>
     <div class="count" id="count">0:30</div>
     <div class="sub" id="sub">Tap Start. The first beep means run.</div>
@@ -205,7 +205,7 @@ body.active .setup { display: none; }
     <h3>During the run</h3>
     <p>Tap Start. Leave the app open with the screen on. Don't switch to other apps. Run on the rising chime, walk on the falling chime.</p>
     <button class="chip" id="clearChk" type="button">Clear ticks</button>
-    <p style="margin-top:10px">Version 5</p>
+    <p style="margin-top:10px">Version 6</p>
   </details>
 </div>
 
@@ -232,12 +232,12 @@ body.active .setup { display: none; }
   $("saver").checked = store.get("saver", true);
 
   // ---- state ----
-  let ctx = null, bus = null, keepAlive = null, silentEl = null, wakeLock = null;
+  let ctx = null, bus = null, keepAlive = null, wakeLock = null;
   let status = "idle";         // idle | running | paused
   let startAt = 0;             // ctx time at which elapsed = 0
   let pausedElapsed = 0;
   let scheduledUntil = -Infinity;
-  let schedTimer = null, drawTimer = null, lastPhaseKey = "", barKey = "";
+  let schedTimer = null, drawTimer = null, lastPhaseKey = "";
 
   const fmt = s => { s = Math.max(0, Math.floor(s)); const m = Math.floor(s / 60); return m + ":" + String(s % 60).padStart(2, "0"); };
   const fmtCount = s => s >= 60 ? fmt(Math.ceil(s)) : String(Math.ceil(s));
@@ -282,7 +282,7 @@ body.active .setup { display: none; }
   // ---- audio ----
   function ensureAudio() {
     if (ctx) return;
-    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "playback" });   // big buffers = fewer processor wake-ups
     // Master gain pushes the level up; the compressor acts as a limiter so it never distorts.
     const master = ctx.createGain(); master.gain.value = 2.4;
     const comp = ctx.createDynamicsCompressor();
@@ -327,34 +327,13 @@ body.active .setup { display: none; }
   const walkBeep = t => { bell(t, 1047, 1.1); bell(t + 0.3, 659, 1.6); };
   const tick     = t => { bell(t, 1319, 0.2, 0.5); };
 
-  // Silent looping <audio> gives Chrome a media session, which helps keep the tab alive with the screen off.
-  function silentWavUrl() {
-    const rate = 8000, n = rate; const buf = new ArrayBuffer(44 + n * 2); const v = new DataView(buf);
-    const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
-    w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true);
-    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
-    v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
-    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, (i % 2 ? 1 : -1), true);
-    return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
-  }
-  function startSilent() {
-    try {
-      if (!silentEl) { silentEl = new Audio(silentWavUrl()); silentEl.loop = true; silentEl.volume = 0.01; }
-      silentEl.play().catch(() => {});
-      if ("mediaSession" in navigator) {
-        navigator.mediaSession.metadata = new MediaMetadata({ title: "Pacer Beep", artist: "Run " + fmt(runSec) + " · Walk " + fmt(walkSec) });
-        navigator.mediaSession.setActionHandler("pause", () => { if (status === "running") pause(); });
-        navigator.mediaSession.setActionHandler("play", () => { if (status === "paused") resume(); });
-      }
-    } catch {}
-  }
-  function stopSilent() { try { silentEl && silentEl.pause(); } catch {} }
-
   // ---- wake lock ----
   async function lockScreen() {
     try {
       if ("wakeLock" in navigator) {
-        wakeLock = await navigator.wakeLock.request("screen");
+        const lock = await navigator.wakeLock.request("screen");
+        if (status !== "running" || wakeLock) { lock.release(); return; }   // stopped while waiting: don't leave the screen on
+        wakeLock = lock;
         $("wakeNote").textContent = "Screen will stay on";
         wakeLock.addEventListener("release", () => { wakeLock = null; });
       }
@@ -362,7 +341,7 @@ body.active .setup { display: none; }
   }
   function unlockScreen() { try { wakeLock && wakeLock.release(); } catch {} wakeLock = null; }
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && status === "running") { lockScreen(); if (ctx.state !== "running") ctx.resume(); schedule(); barKey = ""; loop(); }
+    if (document.visibilityState === "visible" && status === "running") { lockScreen(); if (ctx.state !== "running") ctx.resume(); schedule(); loop(); }
   });
 
   // ---- scheduling (everything is measured on the audio clock) ----
@@ -385,31 +364,31 @@ body.active .setup { display: none; }
   }
 
   function start() {
-    ensureAudio(); ctx.resume(); newBus(); startSilent(); lockScreen();
+    ensureAudio(); ctx.resume(); newBus(); lockScreen();
     status = "running"; startAt = ctx.currentTime + LEAD_IN; scheduledUntil = -Infinity;
     // get-ready ticks
     for (let i = LEAD_IN; i >= 1; i--) tick(startAt - i);
     schedule();
-    schedTimer = setInterval(schedule, 1000);
+    schedTimer = setInterval(schedule, 30000);
     document.body.classList.add("active");
     setButtons(); loop();
   }
   function pause() {
     pausedElapsed = ctx.currentTime - startAt;
     status = "paused"; clearInterval(schedTimer); newBus();   // drops every queued beep
-    stopSilent(); unlockScreen(); setButtons(); draw();
+    ctx.suspend(); unlockScreen(); setButtons(); draw();   // suspend switches the audio hardware off
   }
   function resume() {
-    ctx.resume(); startSilent(); lockScreen();
+    ctx.resume(); lockScreen();
     status = "running"; startAt = ctx.currentTime - pausedElapsed;
     scheduledUntil = pausedElapsed; schedule();
-    schedTimer = setInterval(schedule, 1000); setButtons(); loop();
+    schedTimer = setInterval(schedule, 30000); setButtons(); loop();
   }
   function stop() {
-    if (ctx) newBus();
+    if (ctx) { newBus(); ctx.suspend(); }
     status = "idle"; clearInterval(schedTimer); clearTimeout(drawTimer);
-    stopSilent(); unlockScreen();
-    document.body.className = ""; lastPhaseKey = ""; barKey = "";
+    unlockScreen();
+    document.body.className = ""; lastPhaseKey = "";
     setButtons(); renderIdle();
   }
 
@@ -426,7 +405,7 @@ body.active .setup { display: none; }
   function renderIdle() {
     $("phase").textContent = "Ready"; $("count").textContent = fmt(runSec);
     $("sub").textContent = "Run " + fmt(runSec) + ", walk " + fmt(walkSec) + ", repeat. Tap Start.";
-    setBar(0, 0); $("rep").textContent = "0"; $("total").textContent = "0:00"; $("runTotal").textContent = "0:00";
+    setBar(0); $("rep").textContent = "0"; $("total").textContent = "0:00"; $("runTotal").textContent = "0:00";
     $("wakeNote").textContent = "Run / walk interval timer";
   }
   // Only touch the DOM when a value changed, so the phone can idle between updates.
@@ -435,18 +414,14 @@ body.active .setup { display: none; }
     const cls = "active " + phase + ($("saver").checked ? " saver" : "");
     if (document.body.className !== cls) document.body.className = cls;
   }
-  // The progress bar is animated by the browser: set it once per phase and let CSS slide it.
-  function setBar(frac, remaining) {
-    const bar = $("bar");
-    bar.style.transition = "none"; bar.style.width = (frac * 100) + "%";
-    if (remaining > 0) { void bar.offsetWidth; bar.style.transition = "width " + remaining + "s linear"; bar.style.width = "100%"; }
-  }
+  // Moves in one-second steps. A smooth CSS slide would make the phone redraw 60-120 times a second.
+  const setBar = frac => { $("bar").style.transform = "scaleX(" + frac.toFixed(3) + ")"; };
   function draw() {
     const e = (status === "paused" ? pausedElapsed : ctx.currentTime - startAt);
     if (e < 0) {
       setBody("ready");
       put("phase", "Ready"); put("count", Math.ceil(-e)); put("sub", "Run starts on the beep");
-      if (barKey !== "ready") { barKey = "ready"; setBar(0, 0); }
+      setBar(0);
       return;
     }
     const c = cycle(), k = Math.floor(e / c), into = e - k * c;
@@ -463,8 +438,7 @@ body.active .setup { display: none; }
     put("phase", status === "paused" ? "Paused" : (isRun ? "Run" : "Walk"));
     put("count", fmtCount(left));
     put("sub", isRun ? "Next: walk " + fmt(walkSec) : "Next: run " + fmt(runSec));
-    const bk = key + status;
-    if (bk !== barKey) { barKey = bk; setBar((len - left) / len, status === "running" ? left : 0); }
+    setBar((len - left) / len);
     put("rep", k + 1);
     put("total", fmt(e));
     put("runTotal", fmt(k * runSec + Math.min(into, runSec)));
@@ -472,7 +446,7 @@ body.active .setup { display: none; }
   // Redraw once per second, just after the clock ticks over a whole second (the display only changes that often).
   function loop() {
     clearTimeout(drawTimer);
-    if (status !== "running") return;
+    if (status !== "running" || document.hidden) return;   // visibilitychange restarts it
     draw();
     const e = ctx.currentTime - startAt;
     drawTimer = setTimeout(loop, Math.max(30, (Math.floor(e) + 1 - e) * 1000 + 25));
