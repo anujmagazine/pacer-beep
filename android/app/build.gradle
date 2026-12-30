@@ -1,0 +1,16 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.pacerbeep.app'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.pacerbeep.app'
+        minSdk 29
+        targetSdk 36
+        versionCode 3
+        versionName '1.2'
+    }
+    // Private app, installed over USB: the release build is signed with this laptop's debug key.
+    buildTypes { release { signingConfig signingConfigs.debug; minifyEnabled false } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
