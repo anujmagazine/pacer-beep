@@ -128,22 +128,17 @@ public class MainActivity extends Activity {
             show(phase, "READY"); show(count, "" + (-t + 999) / 1000);
             show(next, (walking ? "Fast walking" : "Run") + " starts on the chime");
             fill(0); show(total, "0:00"); show(running, "0:00"); show(interval, "1");
-        } else if (s.end > 0 && t >= s.end) {
-            paint(look.run);
-            show(phase, "DONE"); show(count, ""); show(next, "Well walked");
-            fill(1); show(total, RunService.clock(s.end / 1000)); show(running, RunService.clock(s.running(s.end) / 1000));
         } else {
             paint(run ? look.run : look.walk);
             long left = (s.left(t) + 999) / 1000;
             show(phase, paused ? "PAUSED" : walking ? (run ? "FAST" : "SLOW") : run ? "RUN" : "WALK");
             show(count, left >= 60 ? RunService.clock(left) : "" + left);
-            show(next, "Next: " + (!run && s.end > 0 && t >= s.end - s.walk ? "finish"
-                    : run ? (walking ? "slow " : "walk ") + RunService.clock(s.walk / 1000)
+            show(next, "Next: " + (run ? (walking ? "slow " : "walk ") + RunService.clock(s.walk / 1000)
                     : (walking ? "fast " : "run ") + RunService.clock(s.run / 1000)));
             fill(1 - s.left(t) / (float) (run ? s.run : s.walk));
             show(total, RunService.clock(t / 1000));
             show(running, RunService.clock(s.running(t) / 1000));
-            show(interval, (t / s.cycle + 1) + (s.end > 0 ? " of " + s.end / s.cycle : ""));
+            show(interval, "" + (t / s.cycle + 1));
         }
         if (!paused) handler.postDelayed(tick, 1010 - Math.floorMod(t, 1000L));
     }
@@ -327,9 +322,8 @@ public class MainActivity extends Activity {
         runVal.setText(RunService.clock(run));
         walkVal.setText(RunService.clock(walk));
         count.setText(RunService.clock(run));
-        next.setText((walking ? "Fast " : "Run ") + RunService.clock(run) + (walking ? ", slow " : ", walk ") + RunService.clock(walk)
-                + (walking ? ", 5 rounds. Tap Start." : ", repeat. Tap Start."));
-        note.setText(walking ? "Rising chime = walk fast: talking is hard. Falling chime = walk slowly: easy. It stops by itself after 5 rounds."
+        next.setText((walking ? "Fast " : "Run ") + RunService.clock(run) + (walking ? ", slow " : ", walk ") + RunService.clock(walk) + ", repeat. Tap Start.");
+        note.setText(walking ? "Rising chime = walk fast: talking is hard. Falling chime = walk slowly: easy. Five rounds make the classic 30 minutes; carry on as long as you like."
                 : "Rising chime (three notes up) = run. Falling chime (two notes down) = walk.");
 
         java.util.List<TextView> chips = new java.util.ArrayList<>();

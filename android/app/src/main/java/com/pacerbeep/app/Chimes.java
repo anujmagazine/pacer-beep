@@ -18,8 +18,6 @@ final class Chimes {
             render(1.7, 1, new double[][]{{0, 784, 1.0}, {0.17, 1047, 1.0}, {0.34, 1319, 1.3}}),
             render(1.95, 1, new double[][]{{0, 1047, 1.1}, {0.3, 659, 1.6}}),
             render(0.25, 0.5, new double[][]{{0, 1319, 0.2}}),
-            // Finished: a longer climbing tune that can't be mistaken for "walk fast".
-            render(2.9, 1, new double[][]{{0, 523, 0.7}, {0.22, 659, 0.7}, {0.44, 784, 0.7}, {0.66, 1047, 1.0}, {1.1, 784, 0.7}, {1.32, 1047, 1.5}}),
     };
     private final AudioManager audio;
     private final Handler handler;

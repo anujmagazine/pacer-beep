@@ -48,10 +48,8 @@ public class RunService extends Service {
     private PowerManager.WakeLock lock;
     private SharedPreferences prefs;
     private boolean vibrate;
-    private static final int WALKING_ROUNDS = 5;
     private long due;
     private final Runnable sound = this::sound;
-    private final Runnable done = () -> { finish(); if (onChange != null) onChange.run(); };
 
     @Override public void onCreate() {
         prefs = getSharedPreferences("run", MODE_PRIVATE);
@@ -96,7 +94,7 @@ public class RunService extends Service {
 
     private void load() {
         walking = prefs.getBoolean("walking", false);
-        schedule = new Schedule(prefs.getInt("run", 30), prefs.getInt("walk", 30), prefs.getBoolean("ticks", false), walking ? WALKING_ROUNDS : 0);
+        schedule = new Schedule(prefs.getInt("run", 30), prefs.getInt("walk", 30), prefs.getBoolean("ticks", false));
         vibrate = prefs.getBoolean("vibe", true);
     }
 
@@ -114,15 +112,9 @@ public class RunService extends Service {
 
     private void sound() {
         long now = elapsed(), late = now - due;
-        if (now > MAX_SESSION) { done.run(); return; }
+        if (now > MAX_SESSION) { finish(); if (onChange != null) onChange.run(); return; }
         int kind = schedule.kind(due);
         if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "sound " + kind + " at " + due + " late " + late);
-        if (kind == Schedule.DONE) {
-            chimes.play(kind);
-            if (vibrate) buzz(kind);
-            handler.postDelayed(done, 3300);   // once the finishing chime has played
-            return;
-        }
         if (late < 1500) {
             chimes.play(kind);
             if (vibrate && kind != Schedule.TICK) buzz(kind);
@@ -134,7 +126,6 @@ public class RunService extends Service {
     private void buzz(int kind) {
         VibrationEffect effect = kind == Schedule.RUN
                 ? VibrationEffect.createWaveform(new long[]{0, 120, 80, 120}, -1)
-                : kind == Schedule.DONE ? VibrationEffect.createWaveform(new long[]{0, 400, 200, 400, 200, 400}, -1)
                 : VibrationEffect.createOneShot(350, 255);
         Vibrator v = getSystemService(Vibrator.class);
         // The alarm type is the one Android still allows with the screen off.
@@ -145,7 +136,6 @@ public class RunService extends Service {
     /** Lets go of everything that uses power. */
     private void rest() {
         handler.removeCallbacks(sound);
-        handler.removeCallbacks(done);
         chimes.stop();
         prefs.edit().remove("zeroAt").apply();
         if (lock.isHeld()) lock.release();
@@ -160,7 +150,6 @@ public class RunService extends Service {
 
     @Override public void onDestroy() {
         handler.removeCallbacks(sound);
-        handler.removeCallbacks(done);
         chimes.stop();
         if (lock.isHeld()) lock.release();
         state = IDLE;
