@@ -19,6 +19,9 @@ final class Schedule {
     /** Milliseconds left in the current run or walk. */
     long left(long t) { long in = Math.floorMod(t, cycle); return in < run ? run - in : cycle - in; }
 
+    /** Total time spent in the run (or fast) sections. */
+    long running(long t) { return Math.floorDiv(t, cycle) * run + Math.min(Math.floorMod(t, cycle), run); }
+
     /** The first sound strictly after t. */
     long next(long t) {
         if (t < 0) return Math.min(0, (Math.floorDiv(t, 1000L) + 1) * 1000);
